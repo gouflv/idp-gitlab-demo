@@ -1,0 +1,4 @@
+/data/
+idp/node_modules/
+idp/dist/
+.DS_Store

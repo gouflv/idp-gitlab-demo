@@ -1,0 +1,98 @@
+services:
+  idp:
+    build:
+      context: ./idp
+    container_name: idp
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      ISSUER: "https://idp.test"
+      COOKIE_KEYS: "dev-cookie-key-1-change-me,dev-cookie-key-2-change-me"
+      OIDC_CLIENT_ID: "gitlab"
+      OIDC_CLIENT_SECRET: "gitlab-secret-change-me"
+      OIDC_CLIENT_REDIRECT_URI: "https://gitlab.test/users/auth/openid_connect/callback"
+    expose:
+      - "3000"
+    networks:
+      - idp_net
+
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    container_name: gitlab
+    hostname: gitlab.test
+    restart: unless-stopped
+    shm_size: "256m"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'https://gitlab.test'
+
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        nginx['proxy_set_headers'] = {
+          "X-Forwarded-Proto" => "https",
+          "X-Forwarded-Ssl" => "on"
+        }
+        letsencrypt['enable'] = false
+
+        gitlab_rails['gitlab_shell_ssh_port'] = 2224
+
+        # OIDC provider (IDP) placeholder. These values will be aligned with the Node.js IDP service next step.
+        gitlab_rails['omniauth_enabled'] = true
+        gitlab_rails['omniauth_allow_single_sign_on'] = ['openid_connect']
+        gitlab_rails['omniauth_block_auto_created_users'] = false
+        gitlab_rails['omniauth_auto_link_user'] = ['openid_connect']
+        gitlab_rails['omniauth_providers'] = [
+          {
+            "name" => "openid_connect",
+            "label" => "Login with IDP",
+            "args" => {
+              "name" => "openid_connect",
+              "scope" => ["openid", "profile", "email"],
+              "response_type" => "code",
+              "issuer" => "https://idp.test",
+              "discovery" => true,
+              "uid_field" => "preferred_username",
+              "send_scope_to_token_endpoint" => false,
+              "pkce" => true,
+              "client_options" => {
+                "identifier" => "gitlab",
+                "secret" => "gitlab-secret-change-me",
+                "redirect_uri" => "https://gitlab.test/users/auth/openid_connect/callback"
+              }
+            }
+          }
+        ]
+    volumes:
+      - ./data/gitlab/config:/etc/gitlab
+      - ./data/gitlab/logs:/var/log/gitlab
+      - ./data/gitlab/data:/var/opt/gitlab
+    ports:
+      - "2224:22"
+    expose:
+      - "80"
+    networks:
+      - idp_net
+
+  caddy:
+    image: caddy:2.8
+    container_name: caddy
+    restart: unless-stopped
+    depends_on:
+      - idp
+      - gitlab
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+    networks:
+      idp_net:
+        aliases:
+          - gitlab.test
+          - idp.test
+
+networks:
+  idp_net:
+    name: idp_net

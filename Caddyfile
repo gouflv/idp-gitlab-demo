@@ -1,0 +1,12 @@
+{
+  # Local development TLS CA and certs will be generated automatically.
+  local_certs
+}
+
+gitlab.test {
+  reverse_proxy gitlab:80
+}
+
+idp.test {
+  reverse_proxy idp:3000
+}
